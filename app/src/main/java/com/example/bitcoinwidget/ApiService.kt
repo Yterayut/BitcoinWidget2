@@ -1,25 +1,124 @@
 package com.example.bitcoinwidget
 
+import android.content.Context
 import android.util.Log
+import com.example.bitcoinwidget.utils.retryWithExponentialBackoff
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.*
+import okhttp3.logging.HttpLoggingInterceptor
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.TimeUnit
 
 class ApiService {
-    
+
     companion object {
         private const val TAG = "ApiService"
-        
-        private val client = OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        private const val CACHE_SIZE = 10L * 1024 * 1024 // 10 MB
+
+        private lateinit var client: OkHttpClient
         private val gson = Gson()
+        private var isInitialized = false
+
+        /**
+         * Initialize ApiService with HTTP caching
+         * Must be called once during app startup (e.g., in MainActivity.onCreate)
+         *
+         * @param context Application or Activity context for cache directory
+         */
+        fun initialize(context: Context) {
+            if (isInitialized) {
+                Log.d(TAG, "⚠️ ApiService already initialized")
+                return
+            }
+
+            val cacheDir = File(context.cacheDir, "http_cache")
+            val cache = Cache(cacheDir, CACHE_SIZE)
+
+            // Logging interceptor for debugging (disabled in production)
+            val loggingInterceptor = HttpLoggingInterceptor { message ->
+                Log.v(TAG, message)
+            }.apply {
+                level = if (BuildConfig.DEBUG) {
+                    HttpLoggingInterceptor.Level.BASIC
+                } else {
+                    HttpLoggingInterceptor.Level.NONE
+                }
+            }
+
+            client = OkHttpClient.Builder()
+                .cache(cache)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                // Add cache interceptor for offline caching
+                .addNetworkInterceptor { chain ->
+                    val response = chain.proceed(chain.request())
+
+                    // Cache responses for 5 minutes
+                    val maxAge = 60 * 5 // 5 minutes in seconds
+
+                    response.newBuilder()
+                        .header("Cache-Control", "public, max-age=$maxAge")
+                        .removeHeader("Pragma") // Remove old HTTP/1.0 directive
+                        .build()
+                }
+                // Offline cache interceptor
+                .addInterceptor { chain ->
+                    var request = chain.request()
+
+                    // If offline, use stale cache (up to 7 days old)
+                    request = request.newBuilder()
+                        .header("Cache-Control", "public, only-if-cached, max-stale=${60 * 60 * 24 * 7}")
+                        .build()
+
+                    chain.proceed(request)
+                }
+                .addInterceptor(loggingInterceptor)
+                .build()
+
+            isInitialized = true
+            Log.d(TAG, "✅ ApiService initialized with HTTP cache (${CACHE_SIZE / 1024 / 1024} MB)")
+            Log.d(TAG, "📁 Cache directory: ${cacheDir.absolutePath}")
+        }
+
+        /**
+         * Get cache statistics for monitoring
+         */
+        fun getCacheStats(): String {
+            return if (isInitialized) {
+                val cache = client.cache
+                """
+                Cache Stats:
+                - Size: ${cache?.size()?.div(1024)} KB / ${CACHE_SIZE / 1024} KB
+                - Requests: ${cache?.requestCount()}
+                - Hits: ${cache?.hitCount()}
+                - Network: ${cache?.networkCount()}
+                - Hit Rate: ${if (cache?.requestCount() ?: 0 > 0)
+                    String.format("%.1f%%", (cache?.hitCount()?.toFloat() ?: 0f) / (cache?.requestCount()?.toFloat() ?: 1f) * 100)
+                    else "N/A"}
+                """.trimIndent()
+            } else {
+                "ApiService not initialized"
+            }
+        }
+
+        /**
+         * Clear HTTP cache (useful for debugging)
+         */
+        fun clearCache() {
+            try {
+                client.cache?.evictAll()
+                Log.d(TAG, "🗑️ HTTP cache cleared")
+            } catch (e: Exception) {
+                Log.e(TAG, "❌ Failed to clear cache: ${e.message}")
+            }
+        }
     }
     
     // Data classes for API responses
@@ -176,17 +275,24 @@ class ApiService {
             // Coinbase - สำหรับราคา USD จริง
             "https://api.coinbase.com/v2/exchange-rates?currency=BTC"
         )
-        
+
         for ((index, endpoint) in endpoints.withIndex()) {
             try {
                 Log.d(TAG, "🎯 Trying price endpoint ${index + 1}: $endpoint")
-                
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .addHeader("User-Agent", "BitcoinWidget/2.0")
-                    .build()
-                
-                val response = client.newCall(request).execute()
+
+                // ✅ Retry with exponential backoff for network resilience
+                val response = retryWithExponentialBackoff(
+                    maxAttempts = 2, // Quick retry for fallback strategy
+                    initialDelay = 500,
+                    tag = "PriceFetch"
+                ) {
+                    val request = Request.Builder()
+                        .url(endpoint)
+                        .addHeader("User-Agent", "BitcoinWidget/2.0")
+                        .build()
+
+                    client.newCall(request).execute()
+                }
                 
                 if (response.isSuccessful) {
                     val responseBody = response.body?.string()

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.widget.RemoteViews
+import com.example.bitcoinwidget.data.ApiRequestManager
 import com.example.bitcoinwidget.performance.PerformanceManager
 import kotlinx.coroutines.*
 
@@ -19,7 +20,8 @@ class BitcoinPriceWidget : AppWidgetProvider() {
     companion object {
         private const val ACTION_UPDATE_WIDGET = "com.example.bitcoinwidget.UPDATE_WIDGET"
         private const val TAG = "BitcoinPriceWidget"
-        private val apiService = ApiService()
+        // ✅ Use request manager for deduplication instead of direct API service
+        private val requestManager = ApiRequestManager.getInstance()
 
         fun updateWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
             Log.d(TAG, "🚀 Starting widget update for widget $appWidgetId")
@@ -64,9 +66,10 @@ class BitcoinPriceWidget : AppWidgetProvider() {
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 val startTime = System.currentTimeMillis()
                 val batteryBefore = performanceManager.getBatteryLevel()
-                
+
                 try {
-                    val bitcoinData = apiService.fetchBitcoinData()
+                    // ✅ Use request manager - automatically deduplicates concurrent requests
+                    val bitcoinData = requestManager.getBitcoinData()
                     val apiCallDuration = System.currentTimeMillis() - startTime
                     val batteryAfter = performanceManager.getBatteryLevel()
                     
@@ -202,11 +205,14 @@ class BitcoinPriceWidget : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         Log.d(TAG, "🎯 Widget enabled - triggering immediate update for ALL widgets")
-        
+
+        // ✅ Initialize ApiService if not already initialized
+        ApiService.initialize(context)
+
         val appWidgetManager = AppWidgetManager.getInstance(context)
         val thisWidget = ComponentName(context, BitcoinPriceWidget::class.java)
         val allWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
-        
+
         for (appWidgetId in allWidgetIds) {
             updateWidget(context, appWidgetManager, appWidgetId)
         }

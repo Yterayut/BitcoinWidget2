@@ -34,10 +34,13 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "🏠 MainActivity created")
-        
+
         // Set content view to our layout
         setContentView(R.layout.activity_main)
-        
+
+        // ✅ Initialize ApiService with HTTP caching
+        ApiService.initialize(this)
+
         // Initialize managers
         autoUpdateManager = AutoUpdateManager(this)
         priceAlertManager = PriceAlertManager(this)
