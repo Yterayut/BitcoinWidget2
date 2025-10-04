@@ -95,52 +95,56 @@ class ApiService {
     
     suspend fun fetchBitcoinData(): BitcoinData = withContext(Dispatchers.IO) {
         Log.d(TAG, "🚀 Starting fetchBitcoinData()")
-        
+
         var apiHealth = ApiHealthStatus()
-        
+
         // Fetch Bitcoin price
         val priceData = fetchBtcPriceWithChange()
         apiHealth = apiHealth.copy(binanceStatus = priceData.first != null)
         Log.d(TAG, "📊 Price fetch result: ${priceData.first}")
-        
+
         // Fetch network fees
         val fees = fetchBtcFees()
         apiHealth = apiHealth.copy(mempoolStatus = fees.first != null)
         Log.d(TAG, "💳 Fees fetch result: $fees")
-        
+
         // Fetch MVRV Z-Score
         val mvrvZScore = fetchMvrvZScore()
         apiHealth = apiHealth.copy(mvrvStatus = mvrvZScore != null)
         Log.d(TAG, "📈 MVRV Z-Score result: $mvrvZScore")
-        
+
         // Fetch Fear & Greed Index
         val fearGreed = fetchFearGreedIndex()
         apiHealth = apiHealth.copy(fearGreedStatus = fearGreed.first != null)
         Log.d(TAG, "😨 Fear & Greed result: $fearGreed")
-        
+
         // Fetch Bitcoin network data
         val networkData = fetchBitcoinNetworkData()
         Log.d(TAG, "⛏️ Network data: Block ${networkData.first}, Halving: ${networkData.second}")
-        
+
+        // ✅ Fetch real-time dominance and circulating supply
+        val dominance = fetchBitcoinDominance()
+        val circulatingSupply = fetchCirculatingSupply()
+
         // Calculate overall health
         apiHealth = apiHealth.copy(overallHealth = when {
             apiHealth.binanceStatus && apiHealth.mempoolStatus -> "Good"
             apiHealth.binanceStatus || apiHealth.mempoolStatus -> "Partial"
             else -> "Poor"
         })
-        
+
         val timestamp = SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(Date())
-        
+
         val result = BitcoinData(
             price = priceData.first,
             priceChange24h = priceData.third,
             priceChangePercent24h = priceData.second,
-            marketCap = calculateMarketCap(priceData.first),
-            dominance = 54.2, // Updated Bitcoin dominance for June 2025
-            circulatingSupply = 19_875_000.0, // Updated circulating supply estimate
+            marketCap = calculateMarketCap(priceData.first, circulatingSupply),
+            dominance = dominance, // ✅ Real-time dominance from CoinGecko
+            circulatingSupply = circulatingSupply, // ✅ Real-time supply from blockchain
             totalSupply = 21_000_000.0,
-            blockHeight = networkData.first ?: 900000L, // Updated block height estimate
-            halvingCountdown = networkData.second ?: "3y 1m", // Updated halving countdown
+            blockHeight = networkData.first, // ✅ No fallback - null if all APIs fail
+            halvingCountdown = networkData.second,
             miningCost = fetchBitcoinMiningCost(priceData.first), // Real mining cost data
             apiStatus = apiHealth,
             fastestFee = fees.first,
@@ -154,8 +158,8 @@ class ApiService {
             lastUpdated = timestamp,
             isOfflineMode = false
         )
-        
-        Log.d(TAG, "✅ fetchBitcoinData() completed: price=${priceData.first}, health=${apiHealth.overallHealth}")
+
+        Log.d(TAG, "✅ fetchBitcoinData() completed: price=${priceData.first}, dominance=${dominance}%, supply=${circulatingSupply}, health=${apiHealth.overallHealth}")
         result
     }
     
@@ -403,13 +407,131 @@ class ApiService {
         return@withContext 2.1
     }
     
+    /**
+     * Fetch real-time Bitcoin dominance from CoinGecko global API
+     * Returns BTC market cap percentage (e.g., 54.2 means 54.2% dominance)
+     */
+    private suspend fun fetchBitcoinDominance(): Double? = withContext(Dispatchers.IO) {
+        try {
+            Log.d(TAG, "📊 Fetching real-time Bitcoin dominance")
+
+            val request = Request.Builder()
+                .url("https://api.coingecko.com/api/v3/global")
+                .addHeader("User-Agent", "BitcoinWidget/2.0")
+                .addHeader("Accept", "application/json")
+                .build()
+
+            val response = client.newCall(request).execute()
+            if (response.isSuccessful) {
+                val responseBody = response.body?.string()
+                if (responseBody != null) {
+                    Log.d(TAG, "📥 Global data response: ${responseBody.take(200)}...")
+
+                    val jsonObject = gson.fromJson(responseBody, JsonObject::class.java)
+                    val data = jsonObject.getAsJsonObject("data")
+                    val marketCapPercentage = data?.getAsJsonObject("market_cap_percentage")
+                    val btcDominance = marketCapPercentage?.get("btc")?.asDouble
+
+                    if (btcDominance != null && btcDominance > 0 && btcDominance < 100) {
+                        Log.d(TAG, "✅ Real-time Bitcoin dominance: ${String.format("%.2f", btcDominance)}%")
+                        return@withContext btcDominance
+                    }
+                }
+            }
+            Log.w(TAG, "⚠️ Dominance fetch failed: ${response.code}")
+        } catch (e: Exception) {
+            Log.w(TAG, "⚠️ Dominance fetch error: ${e.message}")
+        }
+
+        Log.w(TAG, "⚠️ Could not fetch real-time dominance")
+        return@withContext null
+    }
+
+    /**
+     * Fetch real-time circulating Bitcoin supply from blockchain
+     * Returns number of BTC in circulation (e.g., 19,875,000.0)
+     */
+    private suspend fun fetchCirculatingSupply(): Double? = withContext(Dispatchers.IO) {
+        val endpoints = listOf(
+            "https://blockchain.info/q/totalbc",
+            "https://blockstream.info/api/blocks/tip/height" // Will calculate from height
+        )
+
+        for ((index, endpoint) in endpoints.withIndex()) {
+            try {
+                Log.d(TAG, "💰 Fetching circulating supply from endpoint ${index + 1}: $endpoint")
+
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .addHeader("User-Agent", "BitcoinWidget/2.0")
+                    .build()
+
+                val response = client.newCall(request).execute()
+                if (response.isSuccessful) {
+                    val responseBody = response.body?.string()
+                    if (responseBody != null) {
+                        when {
+                            endpoint.contains("blockchain.info") -> {
+                                // Response is total satoshis in circulation
+                                val satoshis = responseBody.trim().toLongOrNull()
+                                if (satoshis != null && satoshis > 0) {
+                                    val btcSupply = satoshis / 100_000_000.0
+                                    Log.d(TAG, "✅ Real-time circulating supply: ${String.format("%,.0f", btcSupply)} BTC")
+                                    return@withContext btcSupply
+                                }
+                            }
+                            endpoint.contains("blockstream") -> {
+                                // Calculate from block height
+                                val blockHeight = responseBody.trim().toLongOrNull()
+                                if (blockHeight != null && blockHeight > 0) {
+                                    val supply = calculateSupplyFromBlockHeight(blockHeight)
+                                    Log.d(TAG, "✅ Calculated supply from block $blockHeight: ${String.format("%,.0f", supply)} BTC")
+                                    return@withContext supply
+                                }
+                            }
+                        }
+                    }
+                }
+                Log.w(TAG, "⚠️ Supply endpoint $endpoint failed: ${response.code}")
+            } catch (e: Exception) {
+                Log.w(TAG, "⚠️ Supply endpoint $endpoint error: ${e.message}")
+                continue
+            }
+        }
+
+        Log.w(TAG, "⚠️ Could not fetch real-time circulating supply")
+        return@withContext null
+    }
+
+    /**
+     * Calculate Bitcoin circulating supply from block height
+     * Bitcoin has a fixed emission schedule based on halvings every 210,000 blocks
+     */
+    private fun calculateSupplyFromBlockHeight(blockHeight: Long): Double {
+        val blocksPerHalving = 210_000L
+        var totalSupply = 0.0
+        var currentBlock = 0L
+        var reward = 50.0 // Initial block reward
+
+        while (currentBlock < blockHeight) {
+            val blocksInThisEra = minOf(blocksPerHalving, blockHeight - currentBlock)
+            totalSupply += blocksInThisEra * reward
+            currentBlock += blocksInThisEra
+            reward /= 2.0 // Halving
+
+            if (reward < 0.00000001) break // Negligible reward
+        }
+
+        return totalSupply
+    }
+
     private suspend fun fetchFearGreedIndex(): Pair<Int?, String?> = withContext(Dispatchers.IO) {
         val endpoints = listOf(
             // Alternative.me - อันดับ 1 สำหรับ Fear & Greed Index
             "https://api.alternative.me/fng/?limit=1&format=json",
             // CNN Fear & Greed (alternative source)
             "https://production.dataviz.cnn.io/index/fearandgreed/graphdata",
-            // CryptoCompare sentiment data  
+            // CryptoCompare sentiment data
             "https://min-api.cryptocompare.com/data/social/coin/histo/day?coinId=1182&limit=1"
         )
         
@@ -456,10 +578,15 @@ class ApiService {
         return@withContext Pair(58, "Greed") // Bullish market sentiment
     }
     
-    private fun calculateMarketCap(price: Double?): Double? {
-        return price?.let { 
-            val circulatingSupply = 19_875_000.0 // Updated circulating supply for June 2025
-            it * circulatingSupply
+    /**
+     * Calculate Bitcoin market cap from price and circulating supply
+     * Uses real-time supply data if available
+     */
+    private fun calculateMarketCap(price: Double?, circulatingSupply: Double?): Double? {
+        return if (price != null && circulatingSupply != null) {
+            price * circulatingSupply
+        } else {
+            null
         }
     }
     
@@ -529,10 +656,10 @@ class ApiService {
                 }
             }
             
-            // If all endpoints failed, use realistic estimate for June 2025
+            // If all endpoints failed, return null instead of fallback
             if (blockHeight == null) {
-                Log.w(TAG, "⚠️ All network endpoints failed, using realistic June 2025 estimate")
-                blockHeight = 900000L // Updated realistic estimate for June 2025
+                Log.e(TAG, "❌ All network endpoints failed - no block height available")
+                return@withContext Pair(null, null)
             }
             
             // Calculate accurate halving countdown
@@ -543,8 +670,8 @@ class ApiService {
             
         } catch (e: Exception) {
             Log.e(TAG, "❌ Error fetching network data: ${e.message}")
-            // Return realistic estimates for June 2025
-            Pair(900000L, "3y 1m") // Updated for June 2025
+            // Return null instead of fallback estimates
+            Pair(null, null)
         }
     }
     

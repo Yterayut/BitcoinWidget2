@@ -1,8 +1,21 @@
 import java.util.Properties
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.TimeZone
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// Helper function to get git commit hash
+fun getGitCommitHash(): String {
+    return try {
+        val process = Runtime.getRuntime().exec("git rev-parse --short HEAD")
+        process.inputStream.bufferedReader().readText().trim()
+    } catch (e: Exception) {
+        "unknown"
+    }
 }
 
 // Load keystore properties
@@ -24,11 +37,19 @@ android {
         versionName = "1.0.0"
         
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
-        // Add version info for about screen
+
+        // ✅ Auto-generated build info
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss").apply {
+            timeZone = TimeZone.getTimeZone("Asia/Bangkok")
+        }
+        val buildDate = dateFormat.format(Date())
+        val gitCommit = getGitCommitHash()
+
         buildConfigField("String", "VERSION_NAME", "\"${versionName}\"")
         buildConfigField("int", "VERSION_CODE", "${versionCode}")
-        buildConfigField("String", "BUILD_DATE", "\"2025-06-09\"")
+        buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
+        buildConfigField("long", "BUILD_TIMESTAMP", "${System.currentTimeMillis()}L")
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
         buildConfigField("String", "BUILD_TYPE", "\"production\"")
         buildConfigField("boolean", "DEBUG_MODE", "false")
     }
