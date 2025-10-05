@@ -45,6 +45,10 @@ class BitcoinPriceWidget : AppWidgetProvider() {
             val pendingIntent = PendingIntent.getActivity(context, appWidgetId, intent, flags)
             views.setOnClickPendingIntent(R.id.widget_root_layout, pendingIntent)
 
+            // ✅ Initialize ApiService BEFORE anything else (required for all API calls)
+            // This MUST be done synchronously before launching coroutines
+            ApiService.initialize(context)
+
             // แสดง Loading state ก่อน
             views.setTextViewText(R.id.price_text, "Loading...")
             views.setTextViewText(R.id.time_text, "Fetching data...")
@@ -53,7 +57,7 @@ class BitcoinPriceWidget : AppWidgetProvider() {
 
             // Initialize performance manager
             val performanceManager = PerformanceManager(context)
-            
+
             // Check if we should skip this update for performance reasons
             if (performanceManager.shouldSkipUpdate(appWidgetId)) {
                 Log.d(TAG, "⏭️ Skipping update for widget $appWidgetId due to performance conditions")
@@ -63,6 +67,7 @@ class BitcoinPriceWidget : AppWidgetProvider() {
             }
 
             // Fetch data from APIs using coroutines
+            // ApiService is now guaranteed to be initialized before this runs
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 val startTime = System.currentTimeMillis()
                 val batteryBefore = performanceManager.getBatteryLevel()

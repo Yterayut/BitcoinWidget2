@@ -479,10 +479,10 @@ class PopupActivity : Activity() {
             findViewById<TextView>(R.id.btc_price_popup)?.text = String.format("$%,.0f", price)
         }
 
-        // Update MVRV Z-Score
-        bitcoinData.mvrvZScore?.let { zScore ->
-            findViewById<TextView>(R.id.mvrv_score)?.text = String.format("%.2f", zScore)
-            findViewById<TextView>(R.id.mvrv_status)?.text = getMvrvStatusWithIcon(zScore)
+        // Update MVRV Ratio (not Z-Score anymore)
+        bitcoinData.mvrvZScore?.let { mvrvRatio ->
+            findViewById<TextView>(R.id.mvrv_score)?.text = String.format("%.2f", mvrvRatio)
+            findViewById<TextView>(R.id.mvrv_status)?.text = getMvrvStatusWithIcon(mvrvRatio)
         }
 
         // Update Mining Fees with better labeling to match mempool.space
@@ -545,11 +545,14 @@ class PopupActivity : Activity() {
         }
     }
     
-    private fun getMvrvStatusWithIcon(zScore: Double): String {
+    private fun getMvrvStatusWithIcon(mvrvRatio: Double): String {
+        // Updated for MVRV Ratio (not Z-Score)
         return when {
-            zScore < -0.5 -> "🟢 Undervalued"
-            zScore < 2.4 -> "🟡 Fair Value"
-            zScore < 7.0 -> "🔴 Overvalued"
+            mvrvRatio < 1.0 -> "🔵 Deep Value"
+            mvrvRatio < 1.5 -> "🟢 Undervalued"
+            mvrvRatio < 2.5 -> "🟡 Fair Value"
+            mvrvRatio < 3.5 -> "🟠 Heated"
+            mvrvRatio < 4.5 -> "🔴 Overvalued"
             else -> "🔴 Extreme Bubble"
         }
     }

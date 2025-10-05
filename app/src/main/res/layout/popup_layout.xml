@@ -688,12 +688,15 @@
 
             </LinearLayout>
 
+            <!-- ❌ Removed Yesterday/Last Week - estimated values not from real API -->
+            <!-- Historical Fear & Greed data hidden - only showing today's real value -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center"
-                android:layout_marginTop="16dp">
+                android:layout_marginTop="16dp"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="0dp"
